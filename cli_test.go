@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 // fakeRegistry serves images from memory, and asks for a token like a public registry.
 type fakeRegistry struct {
 	*httptest.Server
+	mu      sync.Mutex        // the client can be another process
 	docs    map[string][]byte // manifests by tag or digest, blobs by digest
 	login   string            // the Basic header that the token server wants, if any
 	refuse  int               // answer every request with this status
@@ -32,7 +34,7 @@ type fakeRegistry struct {
 
 func newFakeRegistry(t *testing.T) *fakeRegistry {
 	r := &fakeRegistry{docs: map[string][]byte{}}
-	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+	r.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if r.refuse != 0 {
 			w.WriteHeader(r.refuse)
 			return
@@ -56,7 +58,9 @@ func newFakeRegistry(t *testing.T) *fakeRegistry {
 			return
 		}
 		id := q.URL.Path[strings.LastIndex(q.URL.Path, "/")+1:]
+		r.mu.Lock()
 		b, ok := r.docs[id]
+		r.mu.Unlock()
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -74,12 +78,15 @@ func newFakeRegistry(t *testing.T) *fakeRegistry {
 		}
 		w.Write(b)
 	}))
+	r.Start()
 	t.Cleanup(r.Close)
 	return r
 }
 
 func (r *fakeRegistry) put(b []byte) map[string]any {
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(b))
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.docs[digest] = b
 	return map[string]any{"digest": digest, "size": len(b)}
 }
@@ -109,7 +116,10 @@ func (r *fakeRegistry) image(platform, config string, layers ...[]byte) map[stri
 }
 
 func (r *fakeRegistry) index(entries ...map[string]any) {
-	r.docs["latest"] = r.docs[r.putJSON(map[string]any{"manifests": entries})["digest"].(string)]
+	digest := r.putJSON(map[string]any{"manifests": entries})["digest"].(string)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.docs["latest"] = r.docs[digest]
 }
 
 func (r *fakeRegistry) run(args ...string) (int, string, string) {
@@ -282,7 +292,9 @@ func TestBrokenImagesAreErrors(t *testing.T) {
 		"bad digest": {func(r *fakeRegistry) {
 			r.index(map[string]any{"digest": "sha256:../../x", "platform": map[string]string{"os": "linux", "architecture": "arm64"}})
 		}, "not a sha256 digest", nil},
-		"large download":       {func(r *fakeRegistry) { r.index(r.image("linux/arm64", "linux/arm64", make([]byte, 1_100_000))) }, "larger than 1 MB", []string{"--max-download", "1"}},
+		"large download": {func(r *fakeRegistry) {
+			r.index(r.image("linux/arm64", "linux/arm64", make([]byte, 600_000), make([]byte, 600_001)))
+		}, "larger than 1 MB", []string{"--max-download", "1"}},
 		"unknown architecture": {func(r *fakeRegistry) { r.index(r.image("linux/vax", "linux/vax", good)) }, `programs for "vax"`, nil},
 		"file inside a file":   {bomb(reg("a", "x"), reg("a/b", "x")), "not a directory", nil},
 		"loop of links":        {bomb(sym("a", "b"), sym("b", "a"), reg("a/c", "x")), "too many symbolic links", nil},

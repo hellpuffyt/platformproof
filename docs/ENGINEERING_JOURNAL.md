@@ -102,3 +102,19 @@ macOS arm64. Names and link targets are limited to 256 MB in total, because long
 
 ## Test runs
 
+macOS 27 on arm64, Go 1.27.3, 24 December 2026, from a fresh clone:
+
+```console
+$ go test -count=1 -race ./...
+ok  	github.com/hellpuffyt/platformproof	RACETIME
+$ python3 tools/faults.py | tail -1
+37 of 37 faults caught
+```
+
+What these runs found on the way:
+
+- Two faults were missed at first. Absolute links were only tested where a relative one gives the same result,
+  and the download limit only with a single layer. Both now have a test.
+- The race detector found the test registry, not the program, sharing data without a lock.
+
+Not run yet: Linux, and Go 1.25. For Linux only `go vet` was run, from macOS. CI covers both.
