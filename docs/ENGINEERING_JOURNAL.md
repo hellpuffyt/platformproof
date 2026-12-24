@@ -5,7 +5,7 @@
 Does the answer stay right when later layers delete or replace files? The first test script, before this
 project, counted deleted files. So the layer logic was written and tested before anything else.
 
-- `TestLaterLayersDecide`: 28 small cases with hand-written answers: deletions, emptied directories,
+- `TestLaterLayersDecide`: 29 small cases with hand-written answers: deletions, emptied directories,
   replacements by scripts, links and directories, hard links, and paths through linked directories.
 - `TestRandomLayersMatchTheRealFileSystem`: 1500 random stacks of up to 4 layers. Each is also unpacked onto
   the real disk with ordinary file operations, and what is left must be the same. Stacks that a disk

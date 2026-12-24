@@ -26,6 +26,7 @@ FAULTS = [
     ("rootfs.go", "t != 2 && t != 3", "t != 2", "position-independent programs and libraries are missed"),
     ("rootfs.go", "t != 2 && t != 3", "t > 4", "object files count as programs"),
     ("rootfs.go", "{183, 64, true}: \"arm64\"", "{62, 64, false}: \"arm64\"", "arm64 is not recognised"),
+    ("rootfs.go", 'return fmt.Errorf("%q has the unknown', '_ = fmt.Errorf("%q has the unknown', "unknown entries are passed over"),
     ("rootfs.go", "*n = *dir.children[linkBase]", "n.kind = file", "hard links are missed"),
     ("registry.go", "[]byte{0x1f, 0x8b}", "[]byte{0x1f, 0x8c}", "gzip is not recognised"),
     ("registry.go", "0x28, 0xb5, 0x2f, 0xfd", "0x28, 0xb5, 0x2f, 0xfe", "zstd is not recognised"),

@@ -112,6 +112,7 @@ func TestLaterLayersDecide(t *testing.T) {
 		"dot-dot stops at the root":     {[][]entry{l(reg("../../bin/a", amd64)), l(reg("/bin/a", arm64))}, []string{"/bin/a arm64 2"}},
 		"link stops at the root":        {[][]entry{l(sym("up", "../../.."), reg("up/bin/a", amd64)), l(reg("./bin/a", arm64))}, []string{"/bin/a arm64 2"}},
 		"odd deletions do nothing":      {[][]entry{l(reg("bin/a", amd64)), l(reg("bin/.wh.", ""), reg("bin/.wh...", ""), reg("no/.wh.a", ""), reg("bin/a/.wh.b", ""))}, []string{"/bin/a amd64 1"}},
+		"devices replace files":         {[][]entry{l(reg("a", amd64)), l(entry{tar.Header{Name: "a", Typeflag: tar.TypeFifo}, ""})}, nil},
 		"object files are not programs": {[][]entry{l(reg("lib/m.ko", elf(62, 1)), reg("core", elf(62, 4)))}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

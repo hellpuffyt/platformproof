@@ -135,6 +135,9 @@ func (fs *rootfs) entry(h *tar.Header, content io.Reader) error {
 		}
 		*n = *dir.children[linkBase]
 		n.layer = fs.layer
+	case tar.TypeChar, tar.TypeBlock, tar.TypeFifo:
+	default: // container runtimes refuse these as well
+		return fmt.Errorf("%q has the unknown entry type %q", h.Name, h.Typeflag)
 	}
 
 	dir, err := fs.dir(parent, true)

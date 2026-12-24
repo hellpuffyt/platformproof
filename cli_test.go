@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -285,6 +286,7 @@ func TestBrokenImagesAreErrors(t *testing.T) {
 		"unknown architecture": {func(r *fakeRegistry) { r.index(r.image("linux/vax", "linux/vax", good)) }, `programs for "vax"`, nil},
 		"file inside a file":   {bomb(reg("a", "x"), reg("a/b", "x")), "not a directory", nil},
 		"loop of links":        {bomb(sym("a", "b"), sym("b", "a"), reg("a/c", "x")), "too many symbolic links", nil},
+		"unknown entry type":   {bomb(entry{tar.Header{Name: "a", Typeflag: 'Z'}, ""}), "unknown entry type", nil},
 		"link to nothing":      {bomb(hard("a", "b")), "not a file in the image", nil},
 		"very long path":       {bomb(reg(strings.Repeat("a/", 3000)+"b", "x")), "longer than 4096", nil},
 		"very deep tree":       {bomb(dir(strings.Repeat("a/", 1500)), sym("s", strings.Repeat("a/", 1500)), reg("s/"+strings.Repeat("a/", 1500)+"b", "x")), "nested more than", nil},
