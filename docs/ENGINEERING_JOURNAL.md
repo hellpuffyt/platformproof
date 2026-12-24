@@ -131,6 +131,9 @@ ok  	github.com/hellpuffyt/platformproof	6.462s
 All 46 faults of `tools/faults.py` were caught, each by a named test. The computer was busy, so they ran in four parts
 (12, 12, 12 and 10 faults), not in one go.
 
+A second review then found that a macOS library for several processors was reported as a program. The part for the first
+processor is now read as well.
+
 What these runs found on the way:
 
 - Two faults were missed at first. Absolute links were only tested where a relative one gives the same result,

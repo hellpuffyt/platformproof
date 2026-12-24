@@ -253,7 +253,9 @@ func TestUnclearPlatformIsNeverSkipped(t *testing.T) {
 
 func TestMacProgramInLinuxImage(t *testing.T) {
 	thin := "\xcf\xfa\xed\xfe\x0c\x00\x00\x01\x00\x00\x00\x00\x02\x00\x00\x00" + strings.Repeat("\x00", 16)
-	fat := "\xca\xfe\xba\xbe\x00\x00\x00\x02" + strings.Repeat("\x00", 24)
+	fatHeader := "\xca\xfe\xba\xbe\x00\x00\x00\x02" + strings.Repeat("\x00", 10) + "\x10\x00" // first part at 4096
+	fatHeader += strings.Repeat("\x00", 4096-len(fatHeader))
+	fat := fatHeader + thin
 	r := newFakeRegistry(t)
 	r.index(r.image("linux/arm64", "linux/arm64", tarball(t, reg("bin/thin", thin), reg("bin/fat", fat))))
 	out := expect(t, r, exitFound, "2 of 2 programs")
@@ -262,7 +264,8 @@ func TestMacProgramInLinuxImage(t *testing.T) {
 	}
 	java := "\xca\xfe\xba\xbe\x00\x00\x00\x34" + strings.Repeat("\x00", 24)
 	library := strings.Replace(thin, "\x02", "\x06", 1)
-	r.index(r.image("linux/arm64", "linux/arm64", tarball(t, reg("a.class", java), reg("a.dylib", library))))
+	r.index(r.image("linux/arm64", "linux/arm64", tarball(t, reg("a.class", java), reg("a.dylib", library),
+		reg("a.node", fatHeader+library), reg("cut.node", fatHeader[:100]))))
 	expect(t, r, exitClean, "no programs found, so nothing was compared")
 }
 

@@ -120,6 +120,16 @@ func (fs *rootfs) entry(h *tar.Header, content io.Reader) error {
 		n.kind, n.runnable = file, h.Mode&0o111 != 0
 		var header [20]byte
 		if _, err := io.ReadFull(content, header[:]); err == nil {
+			if at := firstMacSlice(header); at > 0 {
+				// The part for the first processor says whether this is a program or a library.
+				if _, err := io.CopyN(io.Discard, content, at-int64(len(header))); err != nil && err != io.EOF {
+					return err
+				}
+				header = [20]byte{}
+				if _, err := io.ReadFull(content, header[:]); err != nil && err != io.EOF && !errors.Is(err, io.ErrUnexpectedEOF) {
+					return err
+				}
+			}
 			n.arch = programArch(header)
 		} else if err != io.EOF && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return err
@@ -263,15 +273,20 @@ func programArch(h [20]byte) string {
 	return elfArch(h)
 }
 
-// isMacProgram recognises Mach-O programs, for one processor or several.
-func isMacProgram(h [20]byte) bool {
-	switch binary.BigEndian.Uint32(h[:]) {
-	case 0xcffaedfe: // 64-bit, little-endian
-		return binary.LittleEndian.Uint32(h[12:]) == 2 // MH_EXECUTE
-	case 0xcafebabe: // several processors; Java classes start like this too, with a version of 45 or more
-		return binary.BigEndian.Uint32(h[4:]) < 45
+// firstMacSlice says where the first part of a Mach-O file for several processors starts, or gives 0.
+// Java classes start with the same four bytes, but no Mach-O header follows at the place read here.
+func firstMacSlice(h [20]byte) int64 {
+	at := int64(binary.BigEndian.Uint32(h[16:]))
+	if binary.BigEndian.Uint32(h[:]) != 0xcafebabe || at < int64(len(h)) {
+		return 0
 	}
-	return false
+	return at
+}
+
+// isMacProgram recognises Mach-O programs for one processor.
+func isMacProgram(h [20]byte) bool {
+	magic := binary.LittleEndian.Uint32(h[:])
+	return (magic == 0xfeedfacf || magic == 0xfeedface) && binary.LittleEndian.Uint32(h[12:]) == 2 // MH_EXECUTE
 }
 
 // elfArch names the architecture of an ELF program or shared library the way image platforms do.
