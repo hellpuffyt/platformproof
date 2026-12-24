@@ -22,7 +22,7 @@ deletion never hides a file of its own layer, whatever the order in the archive.
 
 The first version counted every ELF file. Two ordinary images then failed: `golang:1-alpine`, for 20 test
 files of the Go source code, and `ghcr.io/gethomepage/homepage`, for 4 amd64 libraries of a Node.js
-package next to the arm64 ones. None of these files has execute permission, so nobody can start them. Now they are
+package next to the arm64 ones. None of these files has execute permission, so they are not programs that somebody starts. Now they are
 mentioned and do not count, unless `--all` is given.
 
 The price: a wrong library without that permission no longer fails the check by itself.
@@ -104,17 +104,32 @@ v0.24.1 (20, 1), rash 3.1.0 (686, 686), `redis:8-alpine` (30, 0), `debian:stable
 Memory was measured with 999,000 files with names of 200 characters: 311 MB in use, 626 MB taken from the system, on
 macOS arm64. Names and link targets are limited to 256 MB in total, because longer names would take more.
 
+## First review
+
+Every point was reproduced before it was changed.
+
+- **Memory.** 39 chained links gave a path of 149 KB out of short names, and every further hard link at its end,
+  about 10 bytes in the archive, cost another 149 KB. Full paths are now limited to 256 MB, and those of all
+  findings to 16 MB. The search for programs also stops when the time is up.
+- **A platform that was not read.** An index entry without an operating system, or with `Linux`, was skipped with
+  exit code 0. Now the image itself is asked, or the exit code is 2. Only known other systems and
+  `unknown/unknown` are skipped.
+- **macOS programs** in a Linux image were "ok" and are now wrong. Windows files are still not recognised: .NET
+  images for Linux are full of libraries in that format, and telling them apart needs more than 20 bytes.
+- **Redirects.** The token went to another port of the same computer, and an address with its signature could
+  appear in an error. Neither happens now.
+
 ## Test runs
 
-macOS 27 on arm64, Go 1.27.3, 24 December 2026. The race test ran in a fresh clone:
+macOS 27 on arm64, Go 1.27.3, 24 December 2026. The race test, after the first review:
 
 ```console
 $ go test -count=1 -race ./...
-ok  	github.com/hellpuffyt/platformproof	9.837s
+ok  	github.com/hellpuffyt/platformproof	6.462s
 ```
 
-All 37 faults of `tools/faults.py` were caught, each by a named test. The computer was busy, so they ran in four parts
-(6, 10, 11 and 10 faults), not in one go.
+All 46 faults of `tools/faults.py` were caught, each by a named test. The computer was busy, so they ran in four parts
+(12, 12, 12 and 10 faults), not in one go.
 
 What these runs found on the way:
 

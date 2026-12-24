@@ -61,7 +61,7 @@ type platformReport struct {
 	Programs       int       `json:"programs"`
 	Ignored        int       `json:"ignored"`
 	Wrong          []finding `json:"wrong"`
-	NotExecutable  []finding `json:"not_executable"` // foreign too, but nobody can start them
+	NotExecutable  []finding `json:"not_executable"` // foreign too, but without execute permission
 }
 
 type report struct {
@@ -74,6 +74,7 @@ type options struct {
 	platforms, ignore list
 	matched           map[string]bool // the entries of platforms that the image has
 	maxDownload       int64
+	reported          *int // bytes in the paths of all findings so far
 	all               bool // count files without execute permission too
 }
 
@@ -89,7 +90,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "platformproof: %s\n", clean(err.Error()))
 		return exitError
 	}
-	o := options{matched: map[string]bool{}}
+	o := options{matched: map[string]bool{}, reported: new(int)}
 	f := flag.NewFlagSet("platformproof", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	f.Var(&o.platforms, "platform", "")
@@ -177,7 +178,8 @@ func check(ctx context.Context, reg *registry, name string, o options, progress 
 	checked := 0
 	for _, d := range top.Manifests {
 		p := platformReport{Digest: d.Digest, Wrong: []finding{}, NotExecutable: []finding{}}
-		if d.Platform != nil {
+		// With half a platform or none, the image itself has to say what it is.
+		if d.Platform != nil && d.Platform.OS != "" && d.Platform.Architecture != "" {
 			p.Platform = platformName(d.Platform.OS, d.Platform.Architecture, d.Platform.Variant)
 		}
 		if p.Platform == "" || o.wants(p.Platform) {
@@ -222,11 +224,24 @@ func (o options) wants(name string) bool {
 	return found
 }
 
+// skip passes over a platform only if it is certain that it is not for Linux.
+func skip(p *platformReport) error {
+	os, _, _ := strings.Cut(p.Platform, "/")
+	switch os {
+	case "windows", "darwin", "freebsd", "netbsd", "openbsd", "dragonfly", "solaris", "illumos", "aix", "plan9", "android", "ios", "js", "wasi", "wasip1":
+	default:
+		if p.Platform != "unknown/unknown" { // build attestations, which are not images
+			return fmt.Errorf("unknown operating system %q", os)
+		}
+	}
+	p.Status = "skipped"
+	return nil
+}
+
 // checkPlatform fills in p. It leaves the status empty if the platform turns out not to be asked for.
 func checkPlatform(ctx context.Context, reg *registry, p *platformReport, o options, progress func(string)) error {
 	if p.Platform != "" && !strings.HasPrefix(p.Platform, "linux/") {
-		p.Status = "skipped"
-		return nil
+		return skip(p)
 	}
 	if !digestRE.MatchString(p.Digest) {
 		return fmt.Errorf("%q is not a sha256 digest", p.Digest)
@@ -257,14 +272,16 @@ func checkPlatform(ctx context.Context, reg *registry, p *platformReport, o opti
 	}
 	inConfig := platformName(config.OS, config.Architecture, config.Variant)
 	if p.Platform == "" {
+		if config.OS == "" || config.Architecture == "" {
+			return errors.New("neither the index nor the image names a platform")
+		}
 		if p.Platform = inConfig; !o.wants(inConfig) {
 			return nil
 		}
 	}
 	part := strings.Split(p.Platform, "/")
 	if part[0] != "linux" {
-		p.Status = "skipped"
-		return nil
+		return skip(p)
 	}
 	want := part[1]
 	if !known(want) {
@@ -282,7 +299,11 @@ func checkPlatform(ctx context.Context, reg *registry, p *platformReport, o opti
 		}
 	}
 	p.Layers = len(m.Layers)
-	for _, f := range fs.programs() {
+	programs, err := fs.programs(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range programs {
 		counts := f.runnable || o.all
 		if counts {
 			p.Programs++
@@ -294,6 +315,9 @@ func checkPlatform(ctx context.Context, reg *registry, p *platformReport, o opti
 		if ignored(f.path, o.ignore) {
 			p.Ignored++
 			continue
+		}
+		if *o.reported += len(f.path); *o.reported > maxReported {
+			return fmt.Errorf("too many wrong programs: their paths take more than %d MB", maxReported>>20)
 		}
 		if counts {
 			p.Wrong = append(p.Wrong, finding{f.path, f.arch, f.layer})
@@ -335,6 +359,8 @@ func (r report) exitCode() int {
 
 const maxShown = 10
 
+const maxReported = 16 << 20 // bytes in the paths of all findings, which JSON writes several times larger
+
 func (r report) text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n\n", clean(r.Image), r.Digest)
@@ -357,7 +383,9 @@ func (r report) text() string {
 		if p.Ignored > 0 {
 			note = fmt.Sprintf(", %d ignored", p.Ignored)
 		}
-		if p.Status == "ok" {
+		if p.Status == "ok" && p.Programs == 0 {
+			line("ok", "no programs found, so nothing was compared%s", note)
+		} else if p.Status == "ok" {
 			line("ok", "%s%s", count(p.Programs, "program"), note)
 		} else {
 			wrong++

@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -35,7 +36,7 @@ type node struct {
 	layer    int // the last layer that wrote this entry
 	children map[string]*node
 	target   string // of a symbolic link
-	arch     string // of an ELF program or shared library, otherwise empty
+	arch     string // of a program or shared library, otherwise empty
 	runnable bool   // somebody has execute permission
 }
 
@@ -45,6 +46,7 @@ type rootfs struct {
 	layer int
 	nodes int
 	names int
+	built int // bytes in the paths that programs has put together
 }
 
 func newRootfs() *rootfs {
@@ -118,7 +120,7 @@ func (fs *rootfs) entry(h *tar.Header, content io.Reader) error {
 		n.kind, n.runnable = file, h.Mode&0o111 != 0
 		var header [20]byte
 		if _, err := io.ReadFull(content, header[:]); err == nil {
-			n.arch = elfArch(header)
+			n.arch = programArch(header)
 		} else if err != io.EOF && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return err
 		} else if h.Size >= int64(len(header)) {
@@ -224,21 +226,52 @@ func (fs *rootfs) removeLower(dir *node, name string) {
 	}
 }
 
-// programs lists the ELF programs and shared libraries that are left, sorted by path.
-func (fs *rootfs) programs() []program {
+// programs lists the programs and shared libraries that are left, sorted by path.
+func (fs *rootfs) programs(ctx context.Context) ([]program, error) {
 	var found []program
-	var walk func(string, *node)
-	walk = func(p string, n *node) {
+	var walk func(string, *node) error
+	walk = func(p string, n *node) error {
+		// Links can make long paths out of short names, so the limit on names is not enough.
+		if fs.built += len(p); fs.built > maxNames {
+			return fmt.Errorf("the paths of all files together take more than %d MB", maxNames>>20)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if n.arch != "" {
 			found = append(found, program{p, n.arch, n.layer, n.runnable})
 		}
 		for name, child := range n.children {
-			walk(p+"/"+name, child)
+			if err := walk(p+"/"+name, child); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
-	walk("", fs.root)
+	if err := walk("", fs.root); err != nil {
+		return nil, err
+	}
 	sort.Slice(found, func(i, j int) bool { return found[i].path < found[j].path })
-	return found
+	return found, nil
+}
+
+// programArch names what a file is built for, or gives "" if it is not a program.
+func programArch(h [20]byte) string {
+	if isMacProgram(h) {
+		return "macOS"
+	}
+	return elfArch(h)
+}
+
+// isMacProgram recognises Mach-O programs, for one processor or several.
+func isMacProgram(h [20]byte) bool {
+	switch binary.BigEndian.Uint32(h[:]) {
+	case 0xcffaedfe: // 64-bit, little-endian
+		return binary.LittleEndian.Uint32(h[12:]) == 2 // MH_EXECUTE
+	case 0xcafebabe: // several processors; Java classes start like this too, with a version of 45 or more
+		return binary.BigEndian.Uint32(h[4:]) < 45
+	}
+	return false
 }
 
 // elfArch names the architecture of an ELF program or shared library the way image platforms do.
@@ -275,6 +308,7 @@ type elfID struct {
 var machines = map[elfID]string{
 	{3, 32, true}:   "386",
 	{62, 64, true}:  "amd64",
+	{62, 32, true}:  "x32", // no image platform
 	{40, 32, true}:  "arm",
 	{183, 64, true}: "arm64",
 	{243, 64, true}: "riscv64",

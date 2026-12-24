@@ -24,12 +24,13 @@ import (
 // fakeRegistry serves images from memory, and asks for a token like a public registry.
 type fakeRegistry struct {
 	*httptest.Server
-	mu      sync.Mutex        // the client can be another process
-	docs    map[string][]byte // manifests by tag or digest, blobs by digest
-	login   string            // the Basic header that the token server wants, if any
-	refuse  int               // answer every request with this status
-	stall   bool              // send half of each layer, then nothing
-	storage bool              // serve blobs through a redirect to another host name
+	mu       sync.Mutex        // the client can be another process
+	docs     map[string][]byte // manifests by tag or digest, blobs by digest
+	login    string            // the Basic header that the token server wants, if any
+	refuse   int               // answer every request with this status
+	stall    bool              // send half of each layer, then nothing
+	location string            // answer every blob with a redirect to this address
+	storage  bool              // serve blobs through a redirect to another host name
 }
 
 func newFakeRegistry(t *testing.T) *fakeRegistry {
@@ -66,6 +67,11 @@ func newFakeRegistry(t *testing.T) *fakeRegistry {
 			return
 		}
 		blob := strings.Contains(q.URL.Path, "/blobs/")
+		if blob && r.location != "" {
+			w.Header().Set("Location", r.location)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
 		if blob && r.storage {
 			http.Redirect(w, q, strings.Replace(r.URL, "127.0.0.1", "localhost", 1)+"/storage/"+id, http.StatusTemporaryRedirect)
 			return
@@ -224,6 +230,60 @@ func TestImageWithoutIndex(t *testing.T) {
 	expect(t, r, exitFound, "WRONG   linux/arm64")
 }
 
+func TestUnclearPlatformIsNeverSkipped(t *testing.T) {
+	good := tarball(t, reg("bin/a", amd64))
+	run := func(platform map[string]string, config string) *fakeRegistry {
+		r := newFakeRegistry(t)
+		odd := r.image("x/x", config, tarball(t, reg("bin/odd", amd64)))
+		odd["platform"] = platform
+		r.index(r.image("linux/amd64", "linux/amd64", good), odd)
+		return r
+	}
+	// Not named in the index: the image itself says what it is.
+	expect(t, run(map[string]string{}, "linux/arm64"), exitFound, "WRONG   linux/arm64")
+	expect(t, run(map[string]string{"architecture": "arm64"}, "linux/arm64"), exitFound, "WRONG   linux/arm64")
+	expect(t, run(map[string]string{"os": "linux"}, "linux/arm64"), exitFound, "WRONG   linux/arm64")
+	// Named in a way that nobody knows, or nowhere.
+	expect(t, run(map[string]string{"os": "Linux", "architecture": "arm64"}, "linux/arm64"), exitError, "unknown operating system")
+	expect(t, run(map[string]string{"os": "unknown", "architecture": "arm64"}, "linux/arm64"), exitError, "unknown operating system")
+	expect(t, run(map[string]string{}, "/"), exitError, "neither the index nor the image names a platform")
+	// Known, and not for Linux.
+	expect(t, run(map[string]string{"os": "windows", "architecture": "amd64"}, "windows/amd64"), exitClean, "1 not for Linux and skipped")
+}
+
+func TestMacProgramInLinuxImage(t *testing.T) {
+	thin := "\xcf\xfa\xed\xfe\x0c\x00\x00\x01\x00\x00\x00\x00\x02\x00\x00\x00" + strings.Repeat("\x00", 16)
+	fat := "\xca\xfe\xba\xbe\x00\x00\x00\x02" + strings.Repeat("\x00", 24)
+	r := newFakeRegistry(t)
+	r.index(r.image("linux/arm64", "linux/arm64", tarball(t, reg("bin/thin", thin), reg("bin/fat", fat))))
+	out := expect(t, r, exitFound, "2 of 2 programs")
+	if !strings.Contains(out, "macOS    /bin/thin") || !strings.Contains(out, "macOS    /bin/fat") {
+		t.Error(out)
+	}
+	java := "\xca\xfe\xba\xbe\x00\x00\x00\x34" + strings.Repeat("\x00", 24)
+	library := strings.Replace(thin, "\x02", "\x06", 1)
+	r.index(r.image("linux/arm64", "linux/arm64", tarball(t, reg("a.class", java), reg("a.dylib", library))))
+	expect(t, r, exitClean, "no programs found, so nothing was compared")
+}
+
+func TestRedirectsKeepSecrets(t *testing.T) {
+	seen := "no request"
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) { seen = q.Header.Get("Authorization") }))
+	defer other.Close()
+	for _, to := range []string{other.URL + "/x", "http://127.0.0.1:1/x?Signature=TOPSECRET", "http://[bad/x?Signature=TOPSECRET", "%zz?Signature=TOPSECRET"} {
+		r := newFakeRegistry(t)
+		r.index(r.image("linux/arm64", "linux/arm64", tarball(t, reg("bin/a", arm64))))
+		r.location = to
+		out := expect(t, r, exitError, "ERROR")
+		if strings.Contains(out, "TOPSECRET") {
+			t.Errorf("the signature is in the output: %s", out)
+		}
+	}
+	if seen != "" {
+		t.Errorf("another port was sent %q", seen)
+	}
+}
+
 func TestIndexAndConfigDisagree(t *testing.T) {
 	r := newFakeRegistry(t)
 	r.index(r.image("linux/arm64", "linux/amd64", tarball(t, reg("bin/a", arm64))))
@@ -367,6 +427,20 @@ func TestHostileNamesCannotForgeOutput(t *testing.T) {
 	r.index(r.image("linux/\x1b[31m", "linux/x", nil))
 	if out := expect(t, r, exitError, "ERROR"); strings.Contains(out, "\x1b") {
 		t.Errorf("%q", out)
+	}
+}
+
+func TestLimitOnReportedPaths(t *testing.T) {
+	r := newFakeRegistry(t)
+	r.index(r.image("linux/arm64", "linux/arm64", tarball(t, reg("bin/a", amd64))))
+	im, err := parseImage(strings.TrimPrefix(r.URL, "http://") + "/team/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := maxReported
+	rep, err := check(t.Context(), newRegistry(im, "", ""), "", options{matched: map[string]bool{}, reported: &full, maxDownload: 1e6}, func(string) {})
+	if err != nil || rep.exitCode() != exitError || !strings.Contains(rep.text(), "too many wrong programs") {
+		t.Errorf("no limit on findings: %v, %v", rep, err)
 	}
 }
 

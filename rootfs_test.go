@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io/fs"
@@ -73,7 +74,11 @@ func unpack(t testing.TB, layers ...[]entry) ([]string, error) {
 		}
 	}
 	got := []string{}
-	for _, p := range r.programs() {
+	list, err := r.programs(t.Context())
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range list {
 		got = append(got, fmt.Sprintf("%s %s %d", p.path, p.arch, p.layer))
 	}
 	return got, nil
@@ -124,6 +129,44 @@ func TestLaterLayersDecide(t *testing.T) {
 				t.Errorf("got %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// A chain of links makes long paths out of short names, once more for every file at its end.
+func TestLongPathsAreCounted(t *testing.T) {
+	part := strings.Repeat(strings.Repeat("d", 200)+"/", 19)
+	layer := []entry{reg("elf", amd64), sym("s0", part)}
+	for i := 1; i < 10; i++ {
+		layer = append(layer, sym(fmt.Sprint("s", i), fmt.Sprint("s", i-1, "/", part)))
+	}
+	for i := range 10 {
+		layer = append(layer, hard(fmt.Sprint("s9/", i), "elf"))
+	}
+	r := newRootfs()
+	if err := r.apply(bytes.NewReader(tarball(t, layer...))); err != nil {
+		t.Fatal(err)
+	}
+	list, err := r.programs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := 0
+	for _, p := range list {
+		long += len(p.path)
+	}
+	if long < 5*r.names || r.built < long { // otherwise this tests nothing, or the paths are not counted
+		t.Errorf("%d bytes of names, %d of paths, %d counted", r.names, long, r.built)
+	}
+
+	r.built = maxNames - long/2
+	if _, err := r.programs(t.Context()); err == nil {
+		t.Error("no limit on the length of all paths")
+	}
+	r.built = 0
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.programs(ctx); err == nil {
+		t.Error("the search does not stop when the time is up")
 	}
 }
 

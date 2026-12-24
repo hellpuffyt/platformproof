@@ -37,8 +37,8 @@ downloads 13 MB:
 
 Then try your own image. Without `--platform`, every Linux platform is read in full.
 
-Some images carry foreign files on purpose. A file without execute permission cannot be started, so it is
-mentioned but not counted. Here these are test files of the Go source code:
+Some images carry foreign files on purpose. A file without execute permission is normally not a program that
+somebody starts, so it is mentioned but not counted. Here these are test files of the Go source code:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/clean-dark.png">
@@ -60,6 +60,9 @@ mentioned but not counted. Here these are test files of the Go source code:
 | 1 | Every platform was read in full, and at least one is wrong. |
 | 2 | The check could not be completed. This includes a crash, and a finding in one platform when another could not be read. |
 
+Linux and macOS programs are recognised, Windows programs are not: an `.exe` in a Linux image does not
+change the result.
+
 For a private registry, set `PLATFORMPROOF_USERNAME` and `PLATFORMPROOF_PASSWORD`. Your Docker login is
 not used.
 
@@ -68,8 +71,10 @@ not used.
 1. It asks the registry for the image index and goes through the platforms.
 2. It streams the layers from the oldest to the newest and builds a list of files in memory, as a
    container runtime would on disk. Files that a later layer deletes or replaces do not count.
-3. Of each file it keeps the first 20 bytes. For ELF programs and libraries, they name the processor.
-4. It compares that with the platform in the index, and the index with the image's own configuration.
+3. Of each file it reads the first 20 bytes. For ELF programs and libraries, they name the processor. A macOS
+   program is recognised too, and is always wrong.
+4. It compares that with the platform in the index, and the operating system and processor in the index with
+   the image's own configuration.
 
 Every download is checked against its SHA-256 digest. Images are treated as hostile: see
 [SECURITY.md](SECURITY.md) for the limits.
@@ -79,13 +84,17 @@ Every download is checked against its SHA-256 digest. Images are treated as host
 - **It does not prove that a program starts.** A missing library, a missing loader or a C library that is
   too old are different problems. [wontexec](https://github.com/GillMacedo/wontexec) looks for those.
 - **It cannot tell ARM variants apart.** A program for `arm/v7` in an `arm/v6` image is not found, and
-  neither is an amd64 program that needs a newer processor.
-- **It sees Linux programs only.** A macOS or Windows program in a Linux image is not noticed, and Windows
-  images are skipped.
-- **A wrong library without execute permission does not fail the check** unless you use `--all`. It is mentioned.
+  neither is an amd64 program that needs a newer processor. An index and a configuration that differ only in
+  the variant are not reported.
+- **It does not check images for other systems.** Windows images are skipped, and so are Windows programs and
+  macOS libraries in a Linux image.
+- **A wrong library without execute permission does not fail the check** unless you use `--all`. It is
+  mentioned. Libraries are loaded without that permission, so a wrong native module of Node.js or Python can
+  still break your app.
 - **It does not know which programs you use.** A foreign program that is there on purpose is reported
   until you `--ignore` it. 32-bit x86 programs are accepted on amd64. 32-bit ARM programs are reported on
-  arm64, because many ARM servers cannot run them.
+  arm64, because many ARM servers cannot run them, and x32 programs on amd64, because many kernels leave
+  x32 out.
 - **The image must be in a registry.** To check before you publish, push to a registry on `localhost` first.
 - **It downloads whole layers**, so a large image takes as long as a pull. Nothing is kept for next time.
 - `go run` turns exit code 2 into 1. Build the program if you use the exit code.

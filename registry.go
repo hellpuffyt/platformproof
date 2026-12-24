@@ -111,9 +111,29 @@ func newRegistry(im image, user, pass string) *registry {
 		if next.URL.Scheme != "https" && r.scheme == "https" {
 			return errors.New("redirect to an address without https")
 		}
+		if next.URL.Host != via[0].URL.Host { // Go keeps it for other ports and for subdomains
+			next.Header.Del("Authorization")
+		}
 		return nil
 	}}
 	return r
+}
+
+// do keeps addresses out of errors: the address of a layer in cloud storage carries a signature.
+func (r *registry) do(req *http.Request) (*http.Response, error) {
+	resp, err := r.http.Do(req)
+	var failed *url.Error
+	if !errors.As(err, &failed) {
+		return resp, err
+	}
+	host := r.host
+	if at, err := url.Parse(failed.URL); err == nil {
+		host = at.Host
+	}
+	if strings.Contains(failed.Err.Error(), "Location header") {
+		return nil, fmt.Errorf("%s: redirects to an address that cannot be read", host)
+	}
+	return nil, fmt.Errorf("%s: %w", host, failed.Err)
 }
 
 func (r *registry) get(ctx context.Context, what string) (*http.Response, error) {
@@ -130,7 +150,7 @@ func (r *registry) get(ctx context.Context, what string) (*http.Response, error)
 		if r.auth != "" {
 			req.Header.Set("Authorization", r.auth)
 		}
-		resp, err := r.http.Do(req)
+		resp, err := r.do(req)
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +194,7 @@ func (r *registry) login(ctx context.Context, challenge string) error {
 	}
 	realm, err := url.Parse(param["realm"])
 	if err != nil || realm.Host == "" || realm.Scheme != "https" && r.scheme == "https" {
-		return fmt.Errorf("%s: sends an unusable login address %q", r.host, param["realm"])
+		return fmt.Errorf("%s: sends an unusable login address", r.host)
 	}
 	q := realm.Query()
 	q.Set("service", param["service"])
@@ -188,7 +208,7 @@ func (r *registry) login(ctx context.Context, challenge string) error {
 	if r.user != "" {
 		req.SetBasicAuth(r.user, r.pass)
 	}
-	resp, err := r.http.Do(req)
+	resp, err := r.do(req)
 	if err != nil {
 		return err
 	}
