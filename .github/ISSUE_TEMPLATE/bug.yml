@@ -1,0 +1,23 @@
+name: Wrong or missing finding
+description: platformproof reported a program that is right, missed one that is wrong, or failed
+labels: [bug]
+body:
+  - type: input
+    id: image
+    attributes:
+      label: Image name with its digest
+      description: The second line of the output. Leave it out if the image is private.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of platformproof
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should it have said, and how do you know?
+    validations:
+      required: true
