@@ -87,6 +87,10 @@ higher limit, and `golang:1-alpine` was added, because foreign files were likely
 | `ghcr.io/gethomepage/homepage:latest` | index `4a82cc6e2cd6` | 98 | 4 |
 | `golang:1-alpine` | index `8a75a689dd0c` | 49 | 20 |
 
+Which build read what: the 35 images were read by a build that counted every ELF file. The execute-permission rule, the
+limit on names and the refusal of unknown entry types came later. The final build then read eight of them again, without findings: alpine, redis,
+nginx, debian, httpd, eclipse-mosquitto, dex and kube-proxy.
+
 Without `--all`, none of the 37 has a finding. That is too few, and too small a kind of image, for a
 false-alarm rate.
 
@@ -102,19 +106,22 @@ macOS arm64. Names and link targets are limited to 256 MB in total, because long
 
 ## Test runs
 
-macOS 27 on arm64, Go 1.27.3, 24 December 2026, from a fresh clone:
+macOS 27 on arm64, Go 1.27.3, 24 December 2026. The race test ran in a fresh clone:
 
 ```console
 $ go test -count=1 -race ./...
-ok  	github.com/hellpuffyt/platformproof	RACETIME
-$ python3 tools/faults.py | tail -1
-37 of 37 faults caught
+ok  	github.com/hellpuffyt/platformproof	9.837s
 ```
+
+All 37 faults of `tools/faults.py` were caught, each by a named test. The computer was busy, so they ran in four parts
+(6, 10, 11 and 10 faults), not in one go.
 
 What these runs found on the way:
 
 - Two faults were missed at first. Absolute links were only tested where a relative one gives the same result,
   and the download limit only with a single layer. Both now have a test.
+- One fault, an endless loop of links, was only noticed because the tests ran out of time. The tool now insists
+  on a failed test, and that fault was replaced by one that a test can see.
 - The race detector found the test registry, not the program, sharing data without a lock.
 
 Not run yet: Linux, and Go 1.25. For Linux only `go vet` was run, from macOS. CI covers both.

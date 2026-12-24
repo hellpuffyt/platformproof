@@ -28,10 +28,11 @@ go build .
 
 ## 60-second example
 
-Check one platform of the image in the picture. This downloads 13 MB:
+Check one platform of the image in the picture, named by its digest so that it stays the same image. This
+downloads 13 MB:
 
 ```sh
-./platformproof --platform linux/arm64 quay.io/oauth2-proxy/oauth2-proxy:v7.2.0
+./platformproof --platform linux/arm64 quay.io/oauth2-proxy/oauth2-proxy:v7.2.0@sha256:21efe7d87bbfde86a2929bc26f5ea2929a3ad263276941bd867b6633c9ca427c
 ```
 
 Then try your own image. Without `--platform`, every Linux platform is read in full.
@@ -112,7 +113,8 @@ are also unpacked onto the real disk, and the result must be the same. `tools/fa
 one rule of the program at a time, and the tests must fail each time.
 
 On real images: three with a [reported](docs/ENGINEERING_JOURNAL.md#real-images) wrong program were all
-found, and 37 others gave no findings. Six of the 40 were compared with `crane export`, with the same result.
+found, and 37 others gave no findings. All 37 are small, and only their arm64 side was read. Two of them are
+the reason for the execute-permission rule, so they do not count as independent proof of it. Six of the 40 were compared with `crane export`, with the same result.
 
 ## Licence
 

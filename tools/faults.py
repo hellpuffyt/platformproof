@@ -4,6 +4,7 @@ Usage: python3 tools/faults.py
 """
 
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,7 @@ FAULTS = [
      "the first version of a file wins"),
     ("rootfs.go", "\t\t\t\tat = at[:1]\n", "", "absolute links are followed as relative ones"),
     ("rootfs.go", "case symlink:\n\t\t\tif links++", "case kind(99):\n\t\t\tif links++", "linked directories are not followed"),
-    ("rootfs.go", "links > maxSymlink", "links > 1<<40", "a loop of links never ends"),
+    ("rootfs.go", 'return nil, fmt.Errorf("too many symbolic links in %q", p)', "return fs.root, nil", "a loop of links passes"),
     ("rootfs.go", "fs.nodes > maxNodes", "false", "no limit on the number of files"),
     ("rootfs.go", "fs.names > maxNames", "false", "no limit on the memory for names"),
     ("rootfs.go", "len(at) > maxDepth", "false", "no limit on depth"),
@@ -63,11 +64,15 @@ with tempfile.TemporaryDirectory() as tmp:
             sys.exit(f"{file}: {original!r} must occur exactly once")
         path.write_text(source.replace(original, broken))
         build = subprocess.run(["go", "build", "-o", tmp + "/broken", "."], cwd=copy, capture_output=True, text=True)
-        test = subprocess.run(["go", "test", "-vet=off", "-timeout=60s", "."], cwd=copy, capture_output=True)
+        test = subprocess.run(["go", "test", "-vet=off", "-timeout=120s", "."], cwd=copy, capture_output=True)
         path.write_text(source)
         if build.returncode:
             sys.exit(f"{meaning}: this fault does not compile\n{build.stderr}")
-        missed += test.returncode == 0
-        print("MISSED" if test.returncode == 0 else "caught", " ", meaning, flush=True)
+        # A failed test has to say so: a slow computer or a broken toolchain must not count as "caught".
+        failed = re.findall(r"^--- FAIL: (\w+)", test.stdout.decode(errors="replace"), re.M)
+        if test.returncode and not failed:
+            sys.exit(f"{meaning}: no test failed, but go test did\n{test.stdout.decode(errors='replace')[-2000:]}")
+        missed += not failed
+        print(f"caught  {meaning} ({failed[0]})" if failed else f"MISSED  {meaning}", flush=True)
 print(f"{len(FAULTS) - missed} of {len(FAULTS)} faults caught")
 sys.exit(missed > 0)

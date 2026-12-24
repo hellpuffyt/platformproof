@@ -18,6 +18,6 @@ platform it did not read in full.
 - It does not read your Docker login. `PLATFORMPROOF_USERNAME` and `PLATFORMPROOF_PASSWORD` are sent to
   the registry you name, or to the login server that this registry names. That is how the registry
   protocol works, so set them only for a registry you trust.
-- Limits for each platform: 4096 MB of compressed layers (`--max-download`), 100 GiB unpacked and
-  1,000,000 files. The whole run stops after 30 minutes (`--timeout`). An image at the file limit can take
+- Limits for each platform: 4096 MB of compressed layers (`--max-download`), 100 GiB unpacked,
+  1,000,000 files and 256 MB of file names. The whole run stops after 30 minutes (`--timeout`). An image at the file limit can take
   several hundred megabytes of memory.

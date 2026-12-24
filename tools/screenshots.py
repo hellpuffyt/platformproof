@@ -4,7 +4,6 @@ Usage: see docs/images/README.md. Needs macOS (font Menlo), Pillow and the inter
 """
 
 import pathlib
-import re
 import subprocess
 
 from PIL import Image, ImageDraw, ImageFont
@@ -54,7 +53,7 @@ for name, command in SHOTS.items():
     run = subprocess.run([ROOT / "platformproof", *command.split()[1:]], stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True)
     lines = ["$ " + command, *run.stdout.rstrip().split("\n"), "$ echo $?", str(run.returncode)]
-    assert not re.search(r"/Users/|platformproof: ", run.stdout), run.stdout
+    assert str(pathlib.Path.home()) not in run.stdout and "platformproof: " not in run.stdout, run.stdout
     print("\n".join(lines), end="\n\n")
     for theme in THEMES:
         draw(lines, theme, 26).save(IMAGES / f"{name}-{theme}.png", optimize=True)
